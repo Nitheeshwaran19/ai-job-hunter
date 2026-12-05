@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { API_BASE_URL, apiFetch } from "../../lib/api";
 
 interface DashboardMetrics {
   totalDiscovered: number;
@@ -20,7 +19,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/v1/dashboard`, { cache: "no-store" })
+    apiFetch(`${API_BASE_URL}/api/v1/dashboard`, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.message ?? "Could not load dashboard metrics.");
@@ -44,8 +43,8 @@ export default function DashboardPage() {
     <main className="mx-auto max-w-5xl px-6 py-10 space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">Step 7 - Pipeline Overview</p>
-          <h1 className="mt-1 text-3xl font-bold text-white">Job Hunter Dashboard</h1>
+          <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Pipeline overview</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">Your job search</h1>
           <p className="mt-2 text-sm text-slate-400">A live snapshot of your discovery and application pipeline.</p>
         </div>
       </div>

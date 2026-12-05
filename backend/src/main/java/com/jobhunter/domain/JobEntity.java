@@ -8,8 +8,9 @@ import java.time.Instant;
 public class JobEntity {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @ManyToOne(fetch = FetchType.LAZY, optional = false) @JoinColumn(name = "source_id", nullable = false) private JobSourceEntity source;
+    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "imported_by_user_id") private UserEntity importedBy;
     @Column(name = "external_id", nullable = false) private String externalId;
-    @Column(name = "dedup_key", nullable = false, unique = true) private String dedupKey;
+    @Column(name = "dedup_key", nullable = false) private String dedupKey;
     @Column(nullable = false) private String title;
     @Column(nullable = false) private String company;
     private String location;
@@ -35,6 +36,8 @@ public class JobEntity {
     public Long getId() { return id; }
     public JobSourceEntity getSource() { return source; }
     public void setSource(JobSourceEntity source) { this.source = source; }
+    public UserEntity getImportedBy() { return importedBy; }
+    public void setImportedBy(UserEntity importedBy) { this.importedBy = importedBy; }
     public String getExternalId() { return externalId; }
     public void setExternalId(String externalId) { this.externalId = externalId; }
     public String getDedupKey() { return dedupKey; }

@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { API_BASE_URL, apiFetch } from "../../lib/api";
 
 interface JobItem {
   id: number;
@@ -29,6 +28,11 @@ interface ImportForm {
   source: string;
 }
 
+interface SearchSuggestion {
+  value: string;
+  category: string;
+}
+
 const emptyImport: ImportForm = {
   title: "",
   company: "",
@@ -52,6 +56,10 @@ export default function JobsPage() {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [totalElements, setTotalElements] = useState(0);
   const [query, setQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
+  const [suggestionIndex, setSuggestionIndex] = useState(-1);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
+  const suppressSuggestionsFor = useRef<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,13 +71,11 @@ export default function JobsPage() {
   const [importing, setImporting] = useState(false);
 
   const loadJobs = useCallback(async (searchText: string, status = "ALL") => {
-    setLoading(true);
-    setError(null);
     try {
       const params = new URLSearchParams({ page: "0", size: "30" });
       if (searchText.trim()) params.set("q", searchText.trim());
       if (status !== "ALL") params.set("status", status);
-      const response = await fetch(`${API_BASE_URL}/api/v1/jobs?${params}`, { cache: "no-store" });
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/jobs?${params}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message ?? "Could not load jobs.");
       setJobs(Array.isArray(data.items) ? data.items : []);
@@ -83,14 +89,74 @@ export default function JobsPage() {
 
   useEffect(() => { void loadJobs("", statusFilter); }, [loadJobs, statusFilter]);
 
+  useEffect(() => {
+    const searchText = query.trim();
+    if (suppressSuggestionsFor.current === searchText) {
+      suppressSuggestionsFor.current = null;
+      setSuggestions([]);
+      setSuggestionIndex(-1);
+      return;
+    }
+    suppressSuggestionsFor.current = null;
+    if (searchText.length < 2) {
+      setSuggestions([]);
+      setSuggestionError(null);
+      setSuggestionIndex(-1);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: searchText });
+        const response = await apiFetch(`${API_BASE_URL}/api/v1/jobs/suggestions?${params}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message ?? "Could not load search suggestions.");
+        if (active) {
+          setSuggestions(Array.isArray(data) ? data : []);
+          setSuggestionError(null);
+          setSuggestionIndex(-1);
+        }
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        if (active) {
+          setSuggestions([]);
+          setSuggestionError(cause instanceof Error ? cause.message : "Could not load search suggestions.");
+        }
+      }
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query]);
+
+  function chooseSuggestion(suggestion: SearchSuggestion) {
+    suppressSuggestionsFor.current = suggestion.value.trim();
+    setQuery(suggestion.value);
+    setSuggestions([]);
+    setSuggestionIndex(-1);
+    setSuggestionError(null);
+    setLoading(true);
+    setError(null);
+    void loadJobs(suggestion.value, statusFilter);
+  }
+
   async function handleDiscover() {
     setDiscovering(true);
     setSyncSummary(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/jobs/discover`, { method: "POST" });
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/jobs/discover`, { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message ?? "Could not discover jobs.");
       setSyncSummary(`Fetched ${data.fetchedCount ?? 0} real jobs, inserted ${data.insertedCount ?? 0} new, skipped ${data.duplicateSkippedCount ?? 0} duplicates.`);
+      setLoading(true);
       await loadJobs(query, statusFilter);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not discover jobs.");
@@ -103,10 +169,11 @@ export default function JobsPage() {
     setMatching(true);
     setSyncSummary(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/matching/run?limit=100`, { method: "POST" });
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/matching/run?limit=100`, { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message ?? "Could not run matching.");
-      setSyncSummary(`Matched ${data.evaluatedCount ?? 0} jobs (Stage 1 skipped: ${data.skippedStage1Count ?? 0}) -> Auto: ${data.autoApplyCandidates ?? 0}, Review: ${data.reviewCandidates ?? 0}, Needs input: ${data.needsInputCandidates ?? 0}.`);
+      setSyncSummary(`Matched ${data.evaluatedCount ?? 0} jobs (Ollama reviewed: ${data.aiEvaluatedCount ?? 0}; AI status: ${data.aiMatchStatus ?? "NOT_USED"}; Stage 1 skipped: ${data.skippedStage1Count ?? 0}) -> Auto: ${data.autoApplyCandidates ?? 0}, Review: ${data.reviewCandidates ?? 0}, Needs input: ${data.needsInputCandidates ?? 0}.`);
+      setLoading(true);
       await loadJobs(query, statusFilter);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not run matching.");
@@ -121,7 +188,7 @@ export default function JobsPage() {
     setError(null);
     setSyncSummary(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/jobs/import`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/jobs/import`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(importForm),
@@ -131,6 +198,7 @@ export default function JobsPage() {
       setSyncSummary(data.message ?? (data.alreadyExists ? "Job already exists." : "Job imported."));
       setImportOpen(false);
       setImportForm(emptyImport);
+      setLoading(true);
       await loadJobs(query, statusFilter);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not import this job.");
@@ -143,9 +211,9 @@ export default function JobsPage() {
     <main className="mx-auto max-w-5xl px-6 py-10 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">Step 5 - Discovery &amp; Two-Stage Matching</p>
-          <h1 className="mt-1 text-3xl font-bold text-white">Discovered Jobs <span className="text-slate-400">({totalElements})</span></h1>
-          <p className="mt-2 text-sm text-slate-400">Browse current postings, compare match signals, and prepare applications for your review.</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Job search</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">Job opportunities <span className="text-slate-500">({totalElements})</span></h1>
+          <p className="mt-2 text-sm text-slate-400">Explore current postings, compare match signals, and prepare applications for your review.</p>
         </div>
         <div className="flex items-center gap-3">
           <button type="button" onClick={() => setImportOpen(true)} className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800">
@@ -155,15 +223,62 @@ export default function JobsPage() {
             {matching ? "Matching..." : "Run Matching"}
           </button>
           <button type="button" onClick={handleDiscover} disabled={discovering} className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50">
-            {discovering ? "Fetching Live Jobs..." : "Fetch Real Jobs"}
+            {discovering ? "Finding jobs…" : "Find new jobs"}
           </button>
         </div>
       </div>
       {syncSummary && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{syncSummary}</div>}
-      <form onSubmit={(event) => { event.preventDefault(); void loadJobs(query, statusFilter); }} className="flex gap-3">
-        <input type="text" value={query} onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search title, company, or location"
-          className="flex-1 rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-white placeholder-slate-500" />
+      <form onSubmit={(event) => { event.preventDefault(); suppressSuggestionsFor.current = query.trim(); setSuggestions([]); setSuggestionIndex(-1); setLoading(true); setError(null); void loadJobs(query, statusFilter); }} className="flex gap-3">
+        <div className="relative flex-1">
+          <input
+            type="search"
+            value={query}
+            maxLength={100}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestions.length > 0}
+            aria-controls="job-search-suggestions"
+            aria-activedescendant={suggestionIndex >= 0 ? `job-search-suggestion-${suggestionIndex}` : undefined}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setSuggestions([]);
+                setSuggestionIndex(-1);
+              } else if (event.key === "ArrowDown" && suggestions.length > 0) {
+                event.preventDefault();
+                setSuggestionIndex((current) => (current + 1) % suggestions.length);
+              } else if (event.key === "ArrowUp" && suggestions.length > 0) {
+                event.preventDefault();
+                setSuggestionIndex((current) => (current <= 0 ? suggestions.length - 1 : current - 1));
+              } else if (event.key === "Enter" && suggestionIndex >= 0) {
+                event.preventDefault();
+                chooseSuggestion(suggestions[suggestionIndex]);
+              }
+            }}
+            placeholder="Search jobs, companies, or locations"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-white placeholder-slate-500"
+          />
+          {suggestions.length > 0 && (
+            <div id="job-search-suggestions" role="listbox" className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl">
+              {suggestions.map((suggestion, index) => (
+                <button
+                  key={`${suggestion.category}-${suggestion.value}`}
+                  id={`job-search-suggestion-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === suggestionIndex}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseSuggestion(suggestion)}
+                  className={`flex w-full items-center justify-between gap-3 px-4 py-2 text-left text-sm ${index === suggestionIndex ? "bg-sky-500/15 text-sky-200" : "text-slate-200 hover:bg-slate-800"}`}
+                >
+                  <span className="truncate">{suggestion.value}</span>
+                  <span className="shrink-0 text-xs capitalize text-slate-400">{suggestion.category}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {suggestionError && <p className="mt-1 text-xs text-rose-300" role="status">{suggestionError}</p>}
+        </div>
         <button type="submit" className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-white">Filter</button>
       </form>
       {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">{error}</p>}
@@ -197,13 +312,13 @@ export default function JobsPage() {
       )}
       <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filter jobs by status">
         {["ALL", "DISCOVERED", "SHORTLISTED", "REVIEW", "NEEDS_USER_INPUT", "SKIPPED"].map((status) => (
-          <button key={status} role="tab" aria-selected={statusFilter === status} onClick={() => setStatusFilter(status)} className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold transition ${statusFilter === status ? "border-sky-400/40 bg-sky-400/15 text-sky-200" : "border-slate-800 bg-slate-900 text-slate-400 hover:text-white"}`}>{status === "ALL" ? "All jobs" : status.replaceAll("_", " ")}</button>
+          <button key={status} role="tab" aria-selected={statusFilter === status} onClick={() => { setLoading(true); setError(null); setStatusFilter(status); }} className={`whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold transition ${statusFilter === status ? "border-sky-400/40 bg-sky-400/15 text-sky-200" : "border-slate-800 bg-slate-900 text-slate-400 hover:text-white"}`}>{status === "ALL" ? "All jobs" : status.replaceAll("_", " ")}</button>
         ))}
       </div>
       {loading ? (
         <p className="text-sm text-slate-400">Loading jobs...</p>
       ) : jobs.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-sm text-slate-300">No jobs stored yet. Click <strong>Fetch Real Jobs</strong> to pull current postings.</div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 text-sm text-slate-300">No jobs match this view. Try another filter or choose <strong>Find new jobs</strong> to refresh current postings.</div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
           {jobs.map((job) => {
@@ -214,7 +329,18 @@ export default function JobsPage() {
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <Link href={`/jobs/${job.id}`} className="text-lg font-semibold text-white hover:text-sky-400">{job.title}</Link>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-mono text-slate-300">{job.source}</span>
+                  {job.source === "JOBICY" || job.source === "HIMALAYAS" ? (
+                    <a
+                      href={job.source === "JOBICY" ? "https://jobicy.com" : "https://himalayas.app"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-300 underline decoration-slate-500 underline-offset-2"
+                    >
+                      {job.source === "JOBICY" ? "Jobicy source" : "Himalayas source"}
+                    </a>
+                  ) : (
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-mono text-slate-300">{job.source}</span>
+                  )}
                   <span className="rounded bg-sky-500/15 px-2 py-0.5 text-xs font-semibold text-sky-300">{job.status}</span>
                 </div>
                 <p className="text-sm text-slate-300">{job.company} &bull; {job.location} ({job.workMode})</p>

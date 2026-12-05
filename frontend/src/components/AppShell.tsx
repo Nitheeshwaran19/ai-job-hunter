@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useAuth } from "./AuthProvider";
+import { useTheme } from "./ThemeProvider";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
 const links = [
   { href: "/", label: "Overview" },
   { href: "/dashboard", label: "Dashboard" },
@@ -18,40 +18,53 @@ const links = [
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [connected, setConnected] = useState<boolean | null>(null);
-
-  const checkHealth = useCallback(async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/health`, {
-        cache: "no-store",
-      });
-      const health = await response.json();
-      setConnected(
-        response.ok &&
-          health.status === "UP" &&
-          health.backend === "UP" &&
-          health.database === "UP",
-      );
-    } catch {
-      setConnected(false);
-    }
-  }, []);
+  const router = useRouter();
+  const { account, loading, signOut } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const authRoute = pathname === "/login" || pathname === "/register";
+  const themeToggle = (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
+      aria-pressed={theme === "dark"}
+      className="rounded-md border border-slate-700 px-3 py-2 text-sm font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-900 hover:text-white"
+    >
+      {theme === "light" ? "Dark mode" : "Light mode"}
+    </button>
+  );
 
   useEffect(() => {
-    void checkHealth();
-    const timer = window.setInterval(checkHealth, 30000);
-    return () => window.clearInterval(timer);
-  }, [checkHealth]);
+    if (!loading && !account && !authRoute) router.replace("/login");
+    if (!loading && account && authRoute) router.replace("/");
+  }, [account, authRoute, loading, router]);
+
+  if (authRoute) {
+    return (
+      <>
+        <div className="fixed right-4 top-4 z-30">{themeToggle}</div>
+        {children}
+      </>
+    );
+  }
+  if (loading || !account) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-950 px-5 text-sm text-slate-400" role="status">
+        Loading your career workspace…
+      </main>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-800/50 via-slate-950 to-slate-950 text-slate-100">
-      <header className="sticky top-0 z-20 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-xl">
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-3 sm:px-8 lg:flex-row lg:items-center lg:justify-between">
           <Link href="/" className="flex items-center gap-3">
-            <span className="grid size-9 place-items-center rounded-xl bg-sky-400 font-black text-slate-950">J</span>
+            <span className="grid size-9 place-items-center rounded-lg border border-sky-400/30 bg-sky-400/10 font-semibold text-sky-300">J</span>
             <span>
-              <span className="block text-sm font-bold tracking-wide text-white">AI Job Hunter</span>
-              <span className="block text-xs text-slate-400">Your search, in one place</span>
+              <span className="block text-sm font-semibold tracking-wide text-white">AI Job Hunter</span>
+              <span className="block text-xs text-slate-400">Career workspace</span>
             </span>
           </Link>
           <nav aria-label="Main navigation" className="flex gap-1 overflow-x-auto pb-1 lg:pb-0">
@@ -65,10 +78,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   key={href}
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm transition ${
+                  className={`whitespace-nowrap rounded-md px-3 py-2 text-sm transition ${
                     active
-                      ? "bg-sky-400/15 font-semibold text-sky-200"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                      ? "bg-slate-800 font-medium text-white"
+                      : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
                   }`}
                 >
                   {label}
@@ -76,33 +89,28 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
-          <div className="flex items-center gap-2 text-xs">
-            <span
-              className={`size-2 rounded-full ${
-                connected === null
-                  ? "bg-amber-400"
-                  : connected
-                    ? "bg-emerald-400"
-                    : "bg-rose-400"
-              }`}
-            />
-            <span className={connected ? "text-emerald-300" : "text-slate-400"}>
-              {connected === null
-                ? "Checking services"
-                : connected
-                  ? "Services connected"
-                  : "Backend unavailable"}
-            </span>
+          <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-3 lg:border-0 lg:pt-0">
+            <span className="max-w-40 truncate text-xs text-slate-400" title={account.email}>{account.fullName}</span>
+            {themeToggle}
             <button
               type="button"
-              onClick={() => void checkHealth()}
-              className="ml-1 rounded-md border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800"
+              onClick={async () => {
+                setSignOutError(null);
+                try {
+                  await signOut();
+                  router.replace("/login");
+                } catch (cause) {
+                  setSignOutError(cause instanceof Error ? cause.message : "Could not sign out.");
+                }
+              }}
+              className="rounded-md border border-slate-700 px-3 py-2 text-sm font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-900 hover:text-white"
             >
-              Check
+              Sign out
             </button>
           </div>
         </div>
       </header>
+      {signOutError && <p role="alert" className="mx-auto max-w-7xl px-5 pt-3 text-sm text-rose-300 sm:px-8">{signOutError}</p>}
       <div>{children}</div>
     </div>
   );

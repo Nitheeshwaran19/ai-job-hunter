@@ -14,6 +14,8 @@ import com.jobhunter.application.ApplicationStatusUpdateRequest;
 import com.jobhunter.application.ApplicationWorkflowService;
 import com.jobhunter.application.ApplicationProvider;
 import com.jobhunter.application.ResumeTailoringService;
+import com.jobhunter.config.ResourceNotFoundException;
+import com.jobhunter.config.CurrentUserService;
 import com.jobhunter.domain.ApplicationEntity;
 import com.jobhunter.domain.ApplicationEventEntity;
 import com.jobhunter.domain.ApplicationStatus;
@@ -24,17 +26,18 @@ import com.jobhunter.repository.ApplicationRepository;
 import com.jobhunter.repository.CandidateProfileRepository;
 import com.jobhunter.repository.JobRepository;
 import com.jobhunter.repository.ResumeRepository;
-import com.jobhunter.repository.UserRepository;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ApplicationStatusTransitionTests {
+    private final UserEntity signedInUser = signedInUser();
+
     @Test
     void statusUpdatePersistsStatusAndAuditEvent() {
         ApplicationRepository applications = mock(ApplicationRepository.class);
         ApplicationEventRepository events = mock(ApplicationEventRepository.class);
         ApplicationEntity application = applicationInStatus(ApplicationStatus.READY_TO_APPLY);
-        when(applications.findById(8L)).thenReturn(Optional.of(application));
+        when(applications.findByIdAndUserId(8L, 42L)).thenReturn(Optional.of(application));
         when(applications.save(application)).thenReturn(application);
 
         ApplicationWorkflowService service = service(applications, events);
@@ -55,7 +58,7 @@ class ApplicationStatusTransitionTests {
         ApplicationRepository applications = mock(ApplicationRepository.class);
         ApplicationEventRepository events = mock(ApplicationEventRepository.class);
         ApplicationEntity application = applicationInStatus(ApplicationStatus.REJECTED);
-        when(applications.findById(8L)).thenReturn(Optional.of(application));
+        when(applications.findByIdAndUserId(8L, 42L)).thenReturn(Optional.of(application));
         ApplicationWorkflowService service = service(applications, events);
 
         assertThrows(IllegalArgumentException.class, () -> service.updateApplicationStatus(
@@ -71,7 +74,7 @@ class ApplicationStatusTransitionTests {
         CandidateProfileRepository profiles = mock(CandidateProfileRepository.class);
         ApplicationEntity application = applicationInStatus(ApplicationStatus.NEEDS_USER_INPUT);
         application.setUser(new UserEntity());
-        when(applications.findById(8L)).thenReturn(Optional.of(application));
+        when(applications.findByIdAndUserId(8L, 42L)).thenReturn(Optional.of(application));
         when(profiles.findByUserId(null)).thenReturn(Optional.empty());
 
         ApplicationWorkflowService service = service(applications, events, profiles);
@@ -80,6 +83,17 @@ class ApplicationStatusTransitionTests {
                 8L, new ApplicationStatusUpdateRequest(ApplicationStatus.READY_TO_APPLY, "Profile completed.")));
 
         verify(events, never()).save(any(ApplicationEventEntity.class));
+    }
+
+    @Test
+    void applicationFromAnotherAccountIsNotFound() {
+        ApplicationRepository applications = mock(ApplicationRepository.class);
+        when(applications.findByIdAndUserId(8L, 42L)).thenReturn(Optional.empty());
+        ApplicationWorkflowService service = service(applications, mock(ApplicationEventRepository.class));
+
+        assertThrows(ResourceNotFoundException.class, () -> service.getApplicationDetail(8L));
+
+        verify(applications, never()).findById(8L);
     }
 
     private ApplicationWorkflowService service(
@@ -92,7 +106,7 @@ class ApplicationStatusTransitionTests {
             ApplicationEventRepository events,
             CandidateProfileRepository profiles) {
         return new ApplicationWorkflowService(
-                mock(UserRepository.class),
+                currentUserService(),
                 mock(JobRepository.class),
                 mock(ResumeRepository.class),
                 profiles,
@@ -101,6 +115,18 @@ class ApplicationStatusTransitionTests {
                 mock(ResumeTailoringService.class),
                 mock(ApplicationProvider.class),
                 new ObjectMapper());
+    }
+
+    private CurrentUserService currentUserService() {
+        CurrentUserService currentUserService = mock(CurrentUserService.class);
+        when(currentUserService.requireCurrentUser()).thenReturn(signedInUser);
+        return currentUserService;
+    }
+
+    private static UserEntity signedInUser() {
+        UserEntity user = new UserEntity();
+        org.springframework.test.util.ReflectionTestUtils.setField(user, "id", 42L);
+        return user;
     }
 
     private ApplicationEntity applicationInStatus(ApplicationStatus status) {

@@ -4,9 +4,10 @@ import com.jobhunter.domain.ApplicationEntity;
 import com.jobhunter.domain.ApplicationStatus;
 import com.jobhunter.domain.JobEntity;
 import com.jobhunter.domain.UserEntity;
+import com.jobhunter.config.CurrentUserService;
 import com.jobhunter.repository.ApplicationRepository;
 import com.jobhunter.repository.JobRepository;
-import com.jobhunter.repository.UserRepository;
+import com.jobhunter.repository.UserJobMatchRepository;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,31 +19,33 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/dashboard")
 public class DashboardController {
-    private static final String DEFAULT_USER_EMAIL = "local.candidate@example.com";
-    private final UserRepository userRepository;
+    private final CurrentUserService currentUserService;
     private final JobRepository jobRepository;
     private final ApplicationRepository applicationRepository;
+    private final UserJobMatchRepository userJobMatchRepository;
 
-    public DashboardController(UserRepository userRepository,
+    public DashboardController(CurrentUserService currentUserService,
                                JobRepository jobRepository,
-                               ApplicationRepository applicationRepository) {
-        this.userRepository = userRepository;
+                               ApplicationRepository applicationRepository,
+                               UserJobMatchRepository userJobMatchRepository) {
+        this.currentUserService = currentUserService;
         this.jobRepository = jobRepository;
         this.applicationRepository = applicationRepository;
+        this.userJobMatchRepository = userJobMatchRepository;
     }
 
     @GetMapping
     @Transactional(readOnly = true)
     public Map<String, Object> getSummary() {
-        List<JobEntity> jobs = jobRepository.findAll();
-        long totalDiscovered = jobs.size();
-        long newJobs = jobs.stream().filter(job -> job.getStatus() == ApplicationStatus.DISCOVERED).count();
-        long strongMatches = jobs.stream().filter(job -> job.getMatchScore() != null && job.getMatchScore() >= 80).count();
+        UserEntity user = currentUserService.requireCurrentUser();
+        long totalDiscovered = jobRepository.countByImportedByIsNull()
+                + jobRepository.countByImportedById(user.getId());
+        long newJobs = jobRepository.countByStatusAndImportedByIsNull(ApplicationStatus.DISCOVERED)
+                + jobRepository.countByStatusAndImportedById(ApplicationStatus.DISCOVERED, user.getId());
+        long strongMatches = userJobMatchRepository.countByUserIdAndMatchScoreGreaterThanEqual(user.getId(), 80);
 
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL).orElse(null);
-        List<ApplicationEntity> applications = user == null
-                ? List.of()
-                : applicationRepository.findByUserIdOrderByUpdatedAtDesc(user.getId());
+        List<ApplicationEntity> applications =
+                applicationRepository.findByUserIdOrderByUpdatedAtDesc(user.getId());
 
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("totalDiscovered", totalDiscovered);

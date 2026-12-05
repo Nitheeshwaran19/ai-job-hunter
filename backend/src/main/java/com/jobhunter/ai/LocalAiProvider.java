@@ -15,12 +15,32 @@ import org.springframework.stereotype.Component;
 @Component
 public class LocalAiProvider implements AiProvider {
     private static final List<String> KNOWN_SKILLS = List.of(
-            "Java", "Java 21", "Java 17", "Java 8", "Spring Boot", "Spring",
-            "Spring Data JPA", "Hibernate", "Microservices", "REST APIs", "REST",
-            "SOAP", "PostgreSQL", "MySQL", "SQL", "Apache Kafka", "Kafka",
-            "Docker", "Kubernetes", "Git", "GitLab", "Jenkins", "Maven",
-            "Liquibase", "Flyway", "JUnit", "Camunda", "Zeebe", "Redis",
-            "TypeScript", "JavaScript", "React", "Next.js", "Python", "AWS"
+            "Spring Data JPA", "Spring Boot", "Spring Framework", "Spring",
+            "Java", "Kotlin", "Scala", "C#", "C++", "Python", "TypeScript",
+            "JavaScript", "Golang", "Rust", "Ruby", "PHP", "Swift", "Dart",
+            "Bash", "PowerShell", "SQL", "PL/SQL", "T-SQL",
+            "REST APIs", "REST API", "GraphQL", "SOAP", "gRPC", ".NET", "ASP.NET",
+            "Node.js", "Express.js", "Django", "Flask", "FastAPI", "Ruby on Rails",
+            "Laravel", "Microservices", "Hibernate", "JPA", "Maven", "Gradle",
+            "PostgreSQL", "MySQL", "SQL Server", "Oracle", "MongoDB", "Redis",
+            "Elasticsearch", "Cassandra", "DynamoDB", "MariaDB", "SQLite",
+            "Apache Kafka", "Kafka", "RabbitMQ", "Apache Spark", "Spark", "Hadoop",
+            "Airflow", "Databricks", "Snowflake", "BigQuery", "Redshift", "dbt",
+            "Pandas", "NumPy", "scikit-learn", "TensorFlow", "PyTorch",
+            "Tableau", "Power BI", "ETL", "Docker", "Kubernetes", "Helm",
+            "Terraform", "Ansible", "Jenkins", "GitHub Actions", "GitLab CI",
+            "CI/CD", "AWS", "Azure", "GCP", "Google Cloud", "Linux", "Git",
+            "GitHub", "GitLab", "Bitbucket", "React", "Next.js", "Angular",
+            "Vue.js", "Svelte", "Redux", "Tailwind CSS", "HTML", "CSS",
+            "JUnit", "Mockito", "TestNG", "Pytest", "Jest", "Cypress",
+            "Playwright", "Selenium", "Appium", "Camunda", "Zeebe", "Agile",
+            "Scrum", "Kanban", "SAFe", "Jira", "Figma", "OAuth", "OpenID Connect",
+            "JWT", "OWASP", "Penetration Testing", "Machine Learning",
+            "Deep Learning", "Natural Language Processing", "Computer Vision",
+            "Data Analysis", "Data Engineering", "Data Science", "Product Management",
+            "Business Analysis", "Project Management", "System Design",
+            "Object-Oriented Programming", "OOP", "Data Structures",
+            "Algorithms", "Networking", "Information Security"
     );
     private static final List<String> WEAK_VERBS = List.of(
             "worked on", "helped with", "responsible for", "assisted in", "involved in"
@@ -34,19 +54,25 @@ public class LocalAiProvider implements AiProvider {
         BigDecimal yearsExp = extractYearsOfExperience(lower);
         List<String> lines = safeText.lines().map(String::trim).filter(line -> !line.isEmpty()).toList();
 
-        String headline = lines.isEmpty() ? "Software Engineer" : lines.getFirst();
+        String headline = lines.stream().limit(10)
+                .filter(line -> line.matches("(?i).*\\b(engineer|developer|analyst|architect|manager|designer|consultant|specialist|scientist)\\b.*"))
+                .findFirst()
+                .orElseGet(() -> lines.isEmpty() ? "Software Engineer" : lines.getFirst());
         if (headline.length() > 140) headline = headline.substring(0, 140);
-        String summary = String.join(" ", lines.stream().limit(4).toList());
-        if (summary.length() > 600) summary = summary.substring(0, 600);
+        String summary = extractProfessionalSummary(lines, headline);
 
         List<String> inferredRoles = new ArrayList<>();
-        if (lower.contains("java") && (lower.contains("spring") || lower.contains("backend"))) {
-            inferredRoles.add("Java Backend Developer");
-            inferredRoles.add("Spring Boot Developer");
-            inferredRoles.add("Backend Engineer");
+        if (isRoleTitle(headline)) inferredRoles.add(cleanRoleTitle(headline));
+        if (inferredRoles.isEmpty()) {
+            lines.stream()
+                    .filter(this::isRoleTitle)
+                    .filter(line -> line.length() <= 100)
+                    .map(this::cleanRoleTitle)
+                    .filter(role -> !role.isBlank())
+                    .distinct()
+                    .limit(3)
+                    .forEach(inferredRoles::add);
         }
-        if (lower.contains("software engineer") || lower.contains("developer")) inferredRoles.add("Software Engineer");
-        if (inferredRoles.isEmpty()) inferredRoles.add("Software Engineer");
 
         List<String> locations = new ArrayList<>();
         for (String city : List.of("Bengaluru", "Bangalore", "Coimbatore", "Chennai", "Hyderabad", "Pune", "Mumbai", "Remote")) {
@@ -65,10 +91,56 @@ public class LocalAiProvider implements AiProvider {
         return profile;
     }
 
+    private String extractProfessionalSummary(List<String> lines, String headline) {
+        int summaryHeader = -1;
+        for (int i = 0; i < lines.size(); i++) {
+            String compactLine = lines.get(i).toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+            if (compactLine.contains("professionalsummary")
+                    || compactLine.equals("summary")
+                    || compactLine.equals("profile")
+                    || compactLine.equals("aboutme")) {
+                summaryHeader = i;
+                break;
+            }
+        }
+
+        List<String> summaryLines = new ArrayList<>();
+        if (summaryHeader >= 0) {
+            for (int i = summaryHeader + 1; i < lines.size(); i++) {
+                if (isResumeSectionHeading(lines.get(i))) break;
+                if (!isContactLine(lines.get(i))) summaryLines.add(lines.get(i));
+            }
+        }
+        if (summaryLines.isEmpty()) {
+            summaryLines = lines.stream()
+                    .filter(line -> !line.equals(headline))
+                    .filter(line -> !isContactLine(line))
+                    .filter(line -> !isResumeSectionHeading(line))
+                    .limit(4)
+                    .toList();
+        }
+
+        String summary = String.join(" ", summaryLines).replaceAll("\\s+", " ").trim();
+        return summary.length() > 600 ? summary.substring(0, 600) : summary;
+    }
+
+    private boolean isResumeSectionHeading(String line) {
+        String compactLine = line.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        return compactLine.length() <= 45 && List.of(
+                "experience", "workexperience", "professionalexperience", "employment",
+                "technicalskills", "skills", "certification", "certifications",
+                "education", "projects").stream().anyMatch(compactLine::startsWith);
+    }
+
+    private boolean isContactLine(String line) {
+        return line.contains("@") || line.matches(".*\\+?\\d[\\d ()-]{7,}\\d.*");
+    }
+
     @Override
     public Map<String, Object> analyzeResume(String resumeText, List<String> detectedSkills) {
         String safeText = resumeText == null ? "" : resumeText;
         String lower = safeText.toLowerCase(Locale.ROOT);
+        String compactLower = lower.replaceAll("[^a-z]", "");
         List<String> weakBullets = new ArrayList<>();
         List<String> betterBulletSuggestions = new ArrayList<>();
         List<String> missingImpactBullets = new ArrayList<>();
@@ -87,7 +159,7 @@ public class LocalAiProvider implements AiProvider {
                     if (!weakVerbsFound.contains(verb)) weakVerbsFound.add(verb);
                 }
             }
-            boolean looksLikeBullet = line.startsWith("-") || line.startsWith("*") || line.startsWith("•") || line.length() > 45;
+            boolean looksLikeBullet = line.matches("^(?:[-*•]|\\d+[.)])\\s+.+");
             if (looksLikeBullet && !metricPattern.matcher(line).find()) missingImpactBullets.add(line);
             if (weakVerb) {
                 weakBullets.add(line);
@@ -103,10 +175,10 @@ public class LocalAiProvider implements AiProvider {
 
         List<String> formattingIssues = new ArrayList<>();
         if (safeText.length() < 200) formattingIssues.add("Extracted resume text is very short; verify scanned PDFs or complex tables did not lose text.");
-        if (!lower.contains("experience") && !lower.contains("work") && !lower.contains("employment")) {
+        if (!compactLower.contains("experience") && !compactLower.contains("work") && !compactLower.contains("employment")) {
             formattingIssues.add("No clear Experience/Work section heading detected for ATS parsers.");
         }
-        if (!lower.contains("skills") && !lower.contains("technical")) {
+        if (!compactLower.contains("skills") && !compactLower.contains("technical")) {
             formattingIssues.add("No clear Skills/Technical Skills section heading detected for ATS keyword matching.");
         }
 
@@ -144,7 +216,31 @@ public class LocalAiProvider implements AiProvider {
             Pattern pattern = Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(skill) + "(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE);
             if (pattern.matcher(text).find()) found.add(skill);
         }
+        if (Pattern.compile("(?<![A-Za-z0-9])(?:amazon web services|aws)(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE)
+                .matcher(text).find()) found.add("AWS");
+        if (Pattern.compile("(?<![A-Za-z0-9])(?:google cloud platform|gcp)(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE)
+                .matcher(text).find()) found.add("GCP");
+        if (Pattern.compile("(?<![A-Za-z0-9])(?:postgres)(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE)
+                .matcher(text).find()) found.add("PostgreSQL");
+        if (Pattern.compile("(?<![A-Za-z0-9])(?:reactjs|react\\.js)(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE)
+                .matcher(text).find()) found.add("React");
+        if (found.contains("Spring Boot") || found.contains("Spring Data JPA")
+                || found.contains("Spring Framework")) found.remove("Spring");
+        if (found.contains("Apache Kafka")) found.remove("Kafka");
+        if (found.contains("Apache Spark")) found.remove("Spark");
+        if (found.contains("REST APIs")) found.remove("REST API");
         return List.copyOf(found);
+    }
+
+    private boolean isRoleTitle(String value) {
+        return value != null && value.matches(
+                "(?i).*(engineer|developer|analyst|architect|scientist|designer|consultant|specialist|"
+                        + "administrator|manager|tester|recruiter|accountant|technician|officer|"
+                        + "product owner|scrum master|data scientist|data engineer|data analyst).*");
+    }
+
+    private String cleanRoleTitle(String value) {
+        return value.split("\\s*(?:\\||@|—|–)\\s*", 2)[0].trim();
     }
 
     private BigDecimal extractYearsOfExperience(String lowerText) {

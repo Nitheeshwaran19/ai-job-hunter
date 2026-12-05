@@ -2,6 +2,7 @@ package com.jobhunter.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jobhunter.config.ResourceNotFoundException;
+import com.jobhunter.config.CurrentUserService;
 import com.jobhunter.domain.ApplicationEntity;
 import com.jobhunter.domain.ApplicationEventEntity;
 import com.jobhunter.domain.ApplicationStatus;
@@ -14,7 +15,6 @@ import com.jobhunter.repository.ApplicationRepository;
 import com.jobhunter.repository.CandidateProfileRepository;
 import com.jobhunter.repository.JobRepository;
 import com.jobhunter.repository.ResumeRepository;
-import com.jobhunter.repository.UserRepository;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,8 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ApplicationWorkflowService {
-    private static final String DEFAULT_USER_EMAIL = "local.candidate@example.com";
-    private final UserRepository userRepository;
+    private final CurrentUserService currentUserService;
     private final JobRepository jobRepository;
     private final ResumeRepository resumeRepository;
     private final CandidateProfileRepository candidateProfileRepository;
@@ -37,7 +36,7 @@ public class ApplicationWorkflowService {
     private final ApplicationProvider applicationProvider;
     private final ObjectMapper objectMapper;
 
-    public ApplicationWorkflowService(UserRepository userRepository,
+    public ApplicationWorkflowService(CurrentUserService currentUserService,
                                       JobRepository jobRepository,
                                       ResumeRepository resumeRepository,
                                       CandidateProfileRepository candidateProfileRepository,
@@ -46,7 +45,7 @@ public class ApplicationWorkflowService {
                                       ResumeTailoringService tailoringService,
                                       ApplicationProvider applicationProvider,
                                       ObjectMapper objectMapper) {
-        this.userRepository = userRepository;
+        this.currentUserService = currentUserService;
         this.jobRepository = jobRepository;
         this.resumeRepository = resumeRepository;
         this.candidateProfileRepository = candidateProfileRepository;
@@ -59,10 +58,12 @@ public class ApplicationWorkflowService {
 
     @Transactional
     public Map<String, Object> prepareOrRunApplication(Long jobId) {
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL)
-                .orElseThrow(() -> new IllegalStateException("Default candidate user not initialized."));
+        UserEntity user = currentUserService.requireCurrentUser();
         JobEntity job = jobRepository.findById(jobId)
                 .orElseThrow(() -> new ResourceNotFoundException("Job not found: " + jobId));
+        if (job.getImportedBy() != null && !job.getImportedBy().getId().equals(user.getId())) {
+            throw new ResourceNotFoundException("Job not found: " + jobId);
+        }
 
         ApplicationEntity existing = applicationRepository.findByUserIdAndJobId(user.getId(), job.getId()).orElse(null);
         if (existing != null) return toDetailMap(existing, true);
@@ -105,8 +106,7 @@ public class ApplicationWorkflowService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listApplications() {
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL)
-                .orElseThrow(() -> new IllegalStateException("Default candidate user not initialized."));
+        UserEntity user = currentUserService.requireCurrentUser();
         return applicationRepository.findByUserIdOrderByUpdatedAtDesc(user.getId()).stream()
                 .map(this::toSummaryMap)
                 .toList();
@@ -114,14 +114,16 @@ public class ApplicationWorkflowService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> getApplicationDetail(Long id) {
-        ApplicationEntity application = applicationRepository.findById(id)
+        UserEntity user = currentUserService.requireCurrentUser();
+        ApplicationEntity application = applicationRepository.findByIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application not found: " + id));
         return toDetailMap(application, false);
     }
 
     @Transactional
     public Map<String, Object> updateApplicationStatus(Long id, ApplicationStatusUpdateRequest request) {
-        ApplicationEntity application = applicationRepository.findById(id)
+        UserEntity user = currentUserService.requireCurrentUser();
+        ApplicationEntity application = applicationRepository.findByIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Application not found: " + id));
         ApplicationStatus current = application.getStatus();
         ApplicationStatus next = request.status();

@@ -15,17 +15,58 @@ import com.jobhunter.discovery.JobSourceProvider;
 import com.jobhunter.discovery.NormalizedJobDto;
 import com.jobhunter.domain.JobEntity;
 import com.jobhunter.domain.JobSourceEntity;
+import com.jobhunter.domain.UserEntity;
 import com.jobhunter.repository.JobRepository;
 import com.jobhunter.repository.JobSourceRepository;
 import com.jobhunter.repository.SearchPreferenceRepository;
 import com.jobhunter.repository.UserRepository;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 class JobDiscoveryServiceTests {
+    @Test
+    void searchSuggestionsNormalizeQueryAndReturnRankedDatabaseSuggestions() {
+        JobRepository jobs = mock(JobRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        UserEntity user = new UserEntity();
+        user.setEmail("candidate@example.com");
+        ReflectionTestUtils.setField(user, "id", 7L);
+        when(users.findByEmail("candidate@example.com")).thenReturn(Optional.of(user));
+        when(jobs.findSearchSuggestions("software enginer", 7L)).thenReturn(
+                java.util.Collections.singletonList(new Object[] {"Software Engineer", "title", 0.81}));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("candidate@example.com", "password", List.of()));
+
+        try {
+            JobDiscoveryService service = new JobDiscoveryService(
+                    List.of(), mock(JobSourceRepository.class), jobs, users,
+                    mock(SearchPreferenceRepository.class), false, true);
+
+            assertEquals(List.of(Map.of("value", "Software Engineer", "category", "title")),
+                    service.searchSuggestions("  software   enginer  "));
+            verify(jobs).findSearchSuggestions("software enginer", 7L);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    void searchSuggestionsWaitForAtLeastTwoCharacters() {
+        JobRepository jobs = mock(JobRepository.class);
+        JobDiscoveryService service = new JobDiscoveryService(
+                List.of(), mock(JobSourceRepository.class), jobs, mock(UserRepository.class),
+                mock(SearchPreferenceRepository.class), false, true);
+
+        assertTrue(service.searchSuggestions(" x ").isEmpty());
+        verify(jobs, org.mockito.Mockito.never()).findSearchSuggestions(anyString(), any());
+    }
+
     @Test
     void discoveryCreatesMissingSourcesAndUsesDeduplicationAcrossProviders() {
         JobSourceProvider first = provider("ASHBY", "Example Co", "Engineer");
@@ -51,7 +92,7 @@ class JobDiscoveryServiceTests {
             return sourceExternalIds.contains(externalId)
                     ? Optional.of(new JobEntity()) : Optional.empty();
         });
-        when(jobs.findByDedupKey(anyString())).thenAnswer(invocation ->
+        when(jobs.findFirstByDedupKeyAndImportedByIsNull(anyString())).thenAnswer(invocation ->
                 Optional.ofNullable(savedJobs.get(invocation.getArgument(0))));
         when(jobs.save(any(JobEntity.class))).thenAnswer(invocation -> {
             JobEntity job = invocation.getArgument(0);
@@ -87,14 +128,27 @@ class JobDiscoveryServiceTests {
         JobRepository jobs = mock(JobRepository.class);
         JobEntity existing = new JobEntity();
         ReflectionTestUtils.setField(existing, "id", 42L);
-        when(jobs.findByDedupKey(anyString())).thenReturn(Optional.of(existing));
+        UserEntity user = new UserEntity();
+        user.setEmail("candidate@example.com");
+        ReflectionTestUtils.setField(user, "id", 7L);
+        UserRepository users = mock(UserRepository.class);
+        when(users.findByEmail("candidate@example.com")).thenReturn(Optional.of(user));
+        when(jobs.findByDedupKeyAndImportedById(anyString(), org.mockito.ArgumentMatchers.eq(7L)))
+                .thenReturn(Optional.of(existing));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("candidate@example.com", "password", List.of()));
 
         JobDiscoveryService service = new JobDiscoveryService(
-                List.of(), mock(JobSourceRepository.class), jobs, mock(UserRepository.class),
+                List.of(), mock(JobSourceRepository.class), jobs, users,
                 mock(SearchPreferenceRepository.class), false, true);
-        var result = service.importJob(new ImportJobRequest(
-                "Backend Engineer", "Example Co", "Bengaluru, India", "HYBRID",
-                null, "https://jobs.example.com/role/42", "Java backend role", "LINKEDIN"));
+        Map<String, Object> result;
+        try {
+            result = service.importJob(new ImportJobRequest(
+                    "Backend Engineer", "Example Co", "Bengaluru, India", "HYBRID",
+                    null, "https://jobs.example.com/role/42", "Java backend role", "LINKEDIN"));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
 
         assertTrue((Boolean) result.get("alreadyExists"));
         assertEquals(42L, result.get("id"));

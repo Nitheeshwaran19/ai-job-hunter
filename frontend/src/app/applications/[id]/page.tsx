@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { API_BASE_URL, apiFetch } from "../../../lib/api";
 
 interface AppEvent { id: number; fromStatus: string; toStatus: string; details: string; createdAt: string; }
 interface ApplicationDetail {
@@ -34,16 +33,26 @@ export default function ApplicationDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
 
-  const loadApplication = async (id: string) => {
-    const response = await fetch(`${API_BASE_URL}/api/v1/applications/${id}`, { cache: "no-store" });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.message ?? "Application not found.");
-    setApplication(data);
-  };
-
   useEffect(() => {
     if (!params?.id) return;
-    loadApplication(params.id).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not load application."));
+    const controller = new AbortController();
+    const loadApplication = async () => {
+      try {
+        const response = await apiFetch(`${API_BASE_URL}/api/v1/applications/${params.id}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message ?? "Application not found.");
+        setApplication(data);
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : "Could not load application.");
+        }
+      }
+    };
+    void loadApplication();
+    return () => controller.abort();
   }, [params?.id]);
 
   async function updateStatus(status: string) {
@@ -51,7 +60,7 @@ export default function ApplicationDetailPage() {
     setUpdating(true);
     setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/applications/${application.id}/status`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/applications/${application.id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, details: `Marked ${status.replaceAll("_", " ").toLowerCase()} by user in the tracker.` }),
@@ -86,8 +95,8 @@ export default function ApplicationDetailPage() {
             {application.missingAnswersJson && <p className="text-xs text-amber-300">Missing profile answers: {application.missingAnswersJson}</p>}
             <p className="text-xs leading-5 text-slate-400">Changing a tracker status records your update; it does not submit an application to the employer.</p>
           </div>
-          {application.tailoredResumeText && <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-2"><h2 className="text-base font-semibold text-white">Tailored Resume (Grounded in Master Resume)</h2><pre className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs text-slate-200">{application.tailoredResumeText}</pre></div>}
-          {application.coverLetterText && <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-2"><h2 className="text-base font-semibold text-white">Cover Letter</h2><pre className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs text-slate-200">{application.coverLetterText}</pre></div>}
+          {application.tailoredResumeText && <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-2"><h2 className="text-base font-semibold text-white">Prepared resume snapshot</h2><p className="text-xs leading-5 text-slate-400">Saved when this application was prepared. Changes to your master resume do not update this copy; review it for accuracy before applying.</p><pre className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs text-slate-200">{application.tailoredResumeText}</pre></div>}
+          {application.coverLetterText && <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-2"><h2 className="text-base font-semibold text-white">Prepared cover letter snapshot</h2><p className="text-xs leading-5 text-slate-400">Review this saved draft before using it. It is not submitted automatically.</p><pre className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs text-slate-200">{application.coverLetterText}</pre></div>}
           {application.events && application.events.length > 0 && <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-2"><h2 className="text-base font-semibold text-white">Workflow Audit Log</h2><ul className="space-y-2 text-xs text-slate-300">{application.events.map((event) => <li key={event.id} className="rounded border border-slate-800 bg-slate-950 p-3"><span className="font-mono text-sky-300">{event.fromStatus || "START"} -&gt; {event.toStatus}</span> &mdash; {event.details}</li>)}</ul></div>}
         </div>
       )}

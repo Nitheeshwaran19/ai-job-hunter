@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { API_BASE_URL, apiFetch } from "../../lib/api";
 
 interface SettingsState {
   currentLocation: string;
@@ -40,7 +39,7 @@ export default function SettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/v1/settings`, { cache: "no-store" })
+    apiFetch(`${API_BASE_URL}/api/v1/settings`, { cache: "no-store" })
       .then(async (response) => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.message ?? "Could not load settings.");
@@ -67,7 +66,7 @@ export default function SettingsPage() {
     setSavedMessage(null);
     try {
       const payload = { ...form, noticePeriodDays: form.noticePeriodDays ? Number(form.noticePeriodDays) : null };
-      const response = await fetch(`${API_BASE_URL}/api/v1/settings`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/settings`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const data = await response.json();
@@ -84,7 +83,8 @@ export default function SettingsPage() {
       <div>
         <label className="block text-xs text-slate-400 mb-1">{label}</label>
         <input type="number" value={Number(form[key])} onChange={(event) => setForm({ ...form, [key]: Number(event.target.value) })}
-          className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
+          min={0} max={100}
+          className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-white" />
       </div>
     );
   }
@@ -92,13 +92,14 @@ export default function SettingsPage() {
   return (
     <main className="mx-auto max-w-4xl px-6 py-10 space-y-6">
       <div className="flex items-center justify-between">
-        <div><p className="text-xs font-semibold uppercase tracking-wider text-sky-400">Step 7 - Profile &amp; Matching Preferences</p>        <h1 className="mt-1 text-3xl font-bold text-white">Settings</h1>
+        <div><p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Search preferences</p>        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">Settings</h1>
         <p className="mt-2 text-sm text-slate-400">Keep profile answers and matching preferences current.</p></div>
       </div>
       {loadError && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">{loadError}</p>}
-      <form onSubmit={handleSave} className="rounded-xl border border-slate-800 bg-slate-900 p-6 space-y-5 text-sm">
+      <form onSubmit={handleSave} className="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-5 text-sm sm:p-6">
         <section>
-          <h2 className="mb-3 text-sm font-semibold text-white">Profile and preferences</h2>
+          <h2 className="mb-1 text-sm font-semibold text-white">Profile and preferences</h2>
+          <p className="mb-4 text-xs leading-5 text-slate-400">These details help rank jobs and prepare application drafts. Keep answers accurate; missing information is never guessed.</p>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <TextField label="Current Location" value={form.currentLocation} onChange={(value) => setForm({ ...form, currentLocation: value })} />
           <TextField label="Preferred Locations (comma-separated)" value={form.preferredLocations} onChange={(value) => setForm({ ...form, preferredLocations: value })} />
@@ -107,7 +108,7 @@ export default function SettingsPage() {
           <TextField label="Remote Preference" value={form.remotePreference} onChange={(value) => setForm({ ...form, remotePreference: value })} />
           <TextField label="Expected Compensation" value={form.expectedCompensation} onChange={(value) => setForm({ ...form, expectedCompensation: value })} />
           <TextField label="Target Roles (comma-separated)" value={form.targetRoles} onChange={(value) => setForm({ ...form, targetRoles: value })} />
-          <TextField label="Core / Required Skills (comma-separated)" value={form.requiredSkills} onChange={(value) => setForm({ ...form, requiredSkills: value })} />
+          <TextField label="Core / Required Resume Skills (comma-separated)" value={form.requiredSkills} onChange={(value) => setForm({ ...form, requiredSkills: value })} />
         </div>
         <div className="mt-4 flex flex-wrap gap-5">
           <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={form.sponsorshipRequired} onChange={(event) => setForm({ ...form, sponsorshipRequired: event.target.checked })} className="accent-sky-400" />Sponsorship required</label>

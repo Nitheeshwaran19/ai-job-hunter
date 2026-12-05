@@ -15,8 +15,42 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 final class PublicJobApiSupport {
+    static final String INDIA_HUB_LOCATION_REGEX =
+            "(^|[^a-z])(agra|ahmedabad|aligarh|amritsar|anantapur|aurangabad|"
+                    + "bangalore|bengaluru|"
+                    + "belagavi|belgaum|bhagalpur|bhubaneswar|bhopal|bilaspur|"
+                    + "chennai|coimbatore|dehradun|delhi|faridabad|ghaziabad|"
+                    + "durgapur|guntur|gurgaon|gurugram|guwahati|gwalior|"
+                    + "howrah|hubballi|hubli|hyderabad|hosur|indore|jaipur|"
+                    + "jalandhar|jammu|jabalpur|jodhpur|kanpur|kannur|"
+                    + "kakinada|kochi|cochin|kolhapur|kolkata|kottayam|"
+                    + "kozhikode|calicut|lucknow|ludhiana|madurai|mangaluru|mangalore|"
+                    + "mohali|mumbai|bombay|mysore|mysuru|nagpur|nashik|"
+                    + "navi mumbai|nellore|noida|palakkad|panvel|patna|"
+                    + "panchkula|puducherry|pondicherry|pune|prayagraj|"
+                    + "raipur|rajahmundry|rajkot|ranchi|rourkela|"
+                    + "siliguri|shimla|srinagar|salem|surat|thane|"
+                    + "thiruvananthapuram|trivandrum|tiruchirappalli|trichy|"
+                    + "tirunelveli|tirupati|tiruppur|udaipur|vadodara|"
+                    + "baroda|varanasi|vellore|vijayawada|visakhapatnam|vizag|"
+                    + "warangal|greater noida|new delhi|ncr)([^a-z]|$)";
+    static final String INDIA_REGION_LOCATION_REGEX =
+            "(^|[^a-z])(andhra pradesh|arunachal pradesh|assam|bihar|"
+                    + "chhattisgarh|goa|gujarat|haryana|himachal pradesh|"
+                    + "jharkhand|karnataka|kerala|madhya pradesh|maharashtra|"
+                    + "manipur|meghalaya|mizoram|nagaland|odisha|punjab|"
+                    + "rajasthan|sikkim|tamil nadu|telangana|tripura|"
+                    + "uttar pradesh|uttarakhand|west bengal|"
+                    + "andaman and nicobar islands|chandigarh|"
+                    + "dadra and nagar haveli|daman and diu|delhi|"
+                    + "jammu and kashmir|ladakh|lakshadweep|puducherry)([^a-z]|$)";
+    private static final Pattern INDIA_HUB_LOCATION_PATTERN =
+            Pattern.compile(INDIA_HUB_LOCATION_REGEX, Pattern.CASE_INSENSITIVE);
+    private static final Pattern INDIA_REGION_LOCATION_PATTERN =
+            Pattern.compile(INDIA_REGION_LOCATION_REGEX, Pattern.CASE_INSENSITIVE);
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -136,8 +170,15 @@ final class PublicJobApiSupport {
 
     static boolean indiaOrRemote(String location) {
         String value = location == null ? "" : location.toLowerCase(Locale.ROOT);
-        return value.contains("india") || value.contains("worldwide") || value.contains("anywhere")
+        return isIndiaLocation(value)
+                || value.contains("india") || value.contains("worldwide") || value.contains("anywhere")
                 || value.contains("apac") || value.contains("asia pacific") || value.contains("global");
+    }
+
+    static boolean isIndiaLocation(String location) {
+        if (location == null || location.isBlank()) return false;
+        return INDIA_HUB_LOCATION_PATTERN.matcher(location).find()
+                || INDIA_REGION_LOCATION_PATTERN.matcher(location).find();
     }
 
     static String compensation(JsonNode node) {

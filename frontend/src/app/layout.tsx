@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import AppShell from "../components/AppShell";
+import { AuthProvider } from "../components/AuthProvider";
+import { ThemeProvider } from "../components/ThemeProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,9 +15,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-screen text-slate-100 antialiased">
-        <AppShell>{children}</AppShell>
+    <html lang="en" data-theme="light">
+      <body className="min-h-screen antialiased">
+        <ThemeProvider>
+          <AuthProvider>
+            <AppShell>{children}</AppShell>
+          </AuthProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

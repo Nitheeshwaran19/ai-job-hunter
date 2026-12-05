@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { API_BASE_URL, apiFetch } from "../../lib/api";
 const filters = ["ALL", "NEEDS_USER_INPUT", "READY_TO_APPLY", "MANUAL_REQUIRED", "APPLIED", "INTERVIEW", "REJECTED", "OFFER"];
 const nextStatuses: Record<string, string[]> = {
   TAILORED: ["NEEDS_USER_INPUT", "READY_TO_APPLY", "MANUAL_REQUIRED"],
@@ -32,10 +31,8 @@ export default function ApplicationsPage() {
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   const loadApplications = useCallback(async () => {
-    setLoading(true);
-    setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/applications`, { cache: "no-store" });
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/applications`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message ?? "Could not load applications.");
       setItems(Array.isArray(data) ? data : []);
@@ -57,13 +54,14 @@ export default function ApplicationsPage() {
     setUpdatingId(application.id);
     setError(null);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/applications/${application.id}/status`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/applications/${application.id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, details: `Marked ${status.replaceAll("_", " ").toLowerCase()} by user in the tracker.` }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message ?? "Could not update application status.");
+      setLoading(true);
       await loadApplications();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not update application status.");
@@ -75,9 +73,9 @@ export default function ApplicationsPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-5 py-10 sm:px-8">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">Step 6 · Application tracker</p>
-        <h1 className="mt-1 text-3xl font-bold text-white">Applications <span className="text-slate-400">({items.length})</span></h1>
-        <p className="mt-2 text-sm text-slate-400">Track real-world progress. Status changes are recorded in the audit history; they do not submit applications.</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-sky-300">Application tracking</p>
+        <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">Applications <span className="text-slate-500">({items.length})</span></h1>
+        <p className="mt-2 text-sm text-slate-400">Keep application progress and follow-ups current. Status updates are for your records only.</p>
       </header>
       {error && <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">{error}</p>}
       <div className="flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filter applications by status">

@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080";
+import { API_BASE_URL, apiFetch } from "../../lib/api";
 
 interface ProfileData {
   found?: boolean;
@@ -36,7 +35,7 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/v1/profile`, { cache: "no-store" })
+    apiFetch(`${API_BASE_URL}/api/v1/profile`, { cache: "no-store" })
       .then(async (response) => {
         const data = (await response.json()) as ProfileData & { message?: string };
         if (!response.ok) throw new Error(data.message ?? "Could not load candidate profile.");

@@ -29,6 +29,11 @@ public class ResumeController {
         return ResponseEntity.ok(resumeService.getMasterResume());
     }
 
+    @PostMapping("/resumes/master/analyze")
+    public ResponseEntity<?> reanalyzeMasterResume() {
+        return ResponseEntity.ok(resumeService.reanalyzeMasterResume());
+    }
+
     @GetMapping("/profile")
     public ResponseEntity<?> getProfile() {
         return ResponseEntity.ok(resumeService.getCandidateProfile());

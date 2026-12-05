@@ -33,7 +33,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class JobDiscoveryService {
     private static final Logger log = LoggerFactory.getLogger(JobDiscoveryService.class);
-    private static final String DEFAULT_USER_EMAIL = "local.candidate@example.com";
     private static final Map<String, String> SOURCE_NAMES = Map.ofEntries(
             Map.entry("GREENHOUSE", "Greenhouse"),
             Map.entry("LEVER", "Lever"),
@@ -43,6 +42,8 @@ public class JobDiscoveryService {
             Map.entry("ADZUNA_IN", "Adzuna India"),
             Map.entry("JOOBLE_IN", "Jooble India"),
             Map.entry("REMOTIVE", "Remotive"),
+            Map.entry("JOBICY", "Jobicy"),
+            Map.entry("HIMALAYAS", "Himalayas"),
             Map.entry("NAUKRI", "Naukri (manual import)"),
             Map.entry("LINKEDIN", "LinkedIn (manual import)"),
             Map.entry("CUSTOM", "Custom (manual import)"),
@@ -108,7 +109,7 @@ public class JobDiscoveryService {
                     continue;
                 }
                 String dedupKey = computeDedupKey(dto.company(), dto.title(), dto.location());
-                if (jobRepository.findByDedupKey(dedupKey).isPresent()) {
+                if (jobRepository.findFirstByDedupKeyAndImportedByIsNull(dedupKey).isPresent()) {
                     duplicateSkippedCount++;
                     continue;
                 }
@@ -146,6 +147,7 @@ public class JobDiscoveryService {
 
     @Transactional
     public Map<String, Object> importJob(ImportJobRequest request) {
+        UserEntity user = currentUser();
         String sourceCode = request.source() == null || request.source().isBlank()
                 ? "CUSTOM" : request.source().trim().toUpperCase(Locale.ROOT);
         if (!SOURCE_NAMES.containsKey(sourceCode)) {
@@ -167,16 +169,22 @@ public class JobDiscoveryService {
         String location = request.location() == null || request.location().isBlank()
                 ? "Unspecified" : request.location().trim();
         String dedupKey = computeDedupKey(company, title, location);
-        JobEntity existing = jobRepository.findByDedupKey(dedupKey).orElse(null);
+        JobEntity publicExisting = jobRepository.findFirstByDedupKeyAndImportedByIsNull(dedupKey).orElse(null);
+        if (publicExisting != null) {
+            return Map.of("id", publicExisting.getId(), "alreadyExists", true,
+                    "message", "This public job is already in your job list.");
+        }
+        JobEntity existing = jobRepository.findByDedupKeyAndImportedById(dedupKey, user.getId()).orElse(null);
         if (existing != null) {
             return Map.of("id", existing.getId(), "alreadyExists", true,
                     "message", "A matching job is already in your pipeline.");
         }
 
         JobSourceEntity source = ensureSource(sourceCode);
-        String externalId = "IMPORT:" + sha256(applyUri.normalize().toString());
+        String externalId = "IMPORT:" + user.getId() + ":" + sha256(applyUri.normalize().toString());
         JobEntity job = new JobEntity();
         job.setSource(source);
+        job.setImportedBy(user);
         job.setExternalId(externalId);
         job.setDedupKey(dedupKey);
         job.setTitle(title);
@@ -197,13 +205,23 @@ public class JobDiscoveryService {
     @Transactional(readOnly = true)
     public Map<String, Object> listJobs(String status, String q, int page, int size) {
         ApplicationStatus parsedStatus = null;
+        String requestedStatus = null;
         if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
-            parsedStatus = ApplicationStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+            requestedStatus = status.trim().toUpperCase(Locale.ROOT);
+            try {
+                parsedStatus = ApplicationStatus.valueOf(requestedStatus);
+            } catch (IllegalArgumentException ignored) {
+                parsedStatus = null;
+            }
         }
         int safePage = Math.max(0, page);
         int safeSize = Math.min(100, Math.max(1, size));
+        UserEntity user = currentUser();
+        String normalizedQuery = normalizeSearchQuery(q);
         Page<JobEntity> jobPage = jobRepository.searchJobs(
-                parsedStatus, q, indiaLocationBoost, PageRequest.of(safePage, safeSize));
+                requestedStatus == null ? "" : requestedStatus, parsedStatus,
+                normalizedQuery == null ? "" : normalizedQuery, indiaLocationBoost, user.getId(),
+                PageRequest.of(safePage, safeSize));
         List<Map<String, Object>> items = jobPage.getContent().stream().map(this::toJobSummaryMap).toList();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("items", items);
@@ -215,9 +233,31 @@ public class JobDiscoveryService {
     }
 
     @Transactional(readOnly = true)
+    public List<Map<String, String>> searchSuggestions(String query) {
+        String normalizedQuery = normalizeSearchQuery(query);
+        if (normalizedQuery == null || normalizedQuery.length() < 2) {
+            return List.of();
+        }
+        UserEntity user = currentUser();
+        return jobRepository.findSearchSuggestions(normalizedQuery, user.getId()).stream()
+                .map(row -> Map.of(
+                        "value", String.valueOf(row[0]),
+                        "category", String.valueOf(row[1])))
+                .toList();
+    }
+
+    private String normalizeSearchQuery(String query) {
+        if (query == null || query.isBlank()) return null;
+        return query.trim().replaceAll("\\s+", " ");
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> getJobById(Long id) {
         JobEntity job = jobRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Job not found with id: " + id));
+        if (job.getImportedBy() != null && !job.getImportedBy().getId().equals(currentUser().getId())) {
+            throw new ResourceNotFoundException("Job not found with id: " + id);
+        }
         Map<String, Object> map = toJobSummaryMap(job);
         map.put("descriptionText", job.getDescriptionText());
         map.put("requirementsJson", job.getRequirementsJson());
@@ -249,12 +289,26 @@ public class JobDiscoveryService {
     }
 
     private JobSearchQuery buildSearchQueryFromPreferences() {
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL).orElse(null);
+        UserEntity user = currentUserOrNull();
         if (user == null) return new JobSearchQuery(List.of(), List.of(), List.of());
         SearchPreferenceEntity preferences = searchPreferenceRepository.findByUserId(user.getId()).orElse(null);
         if (preferences == null) return new JobSearchQuery(List.of(), List.of(), List.of());
         return new JobSearchQuery(splitCsv(preferences.getTargetRoles()), splitCsv(preferences.getRequiredSkills()),
                 splitCsv(preferences.getPreferredLocations()));
+    }
+
+    private UserEntity currentUser() {
+        UserEntity user = currentUserOrNull();
+        if (user == null) throw new IllegalStateException("Sign in to continue.");
+        return user;
+    }
+
+    private UserEntity currentUserOrNull() {
+        org.springframework.security.core.Authentication authentication =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) return null;
+        return userRepository.findByEmail(authentication.getName()).orElse(null);
     }
 
     private List<String> splitCsv(String raw) {

@@ -3,9 +3,9 @@ package com.jobhunter.settings;
 import com.jobhunter.domain.CandidateProfileEntity;
 import com.jobhunter.domain.SearchPreferenceEntity;
 import com.jobhunter.domain.UserEntity;
+import com.jobhunter.config.CurrentUserService;
 import com.jobhunter.repository.CandidateProfileRepository;
 import com.jobhunter.repository.SearchPreferenceRepository;
-import com.jobhunter.repository.UserRepository;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,15 +20,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/settings")
 public class SettingsController {
-    private static final String DEFAULT_USER_EMAIL = "local.candidate@example.com";
-    private final UserRepository userRepository;
+    private final CurrentUserService currentUserService;
     private final CandidateProfileRepository candidateProfileRepository;
     private final SearchPreferenceRepository searchPreferenceRepository;
 
-    public SettingsController(UserRepository userRepository,
+    public SettingsController(CurrentUserService currentUserService,
                               CandidateProfileRepository candidateProfileRepository,
                               SearchPreferenceRepository searchPreferenceRepository) {
-        this.userRepository = userRepository;
+        this.currentUserService = currentUserService;
         this.candidateProfileRepository = candidateProfileRepository;
         this.searchPreferenceRepository = searchPreferenceRepository;
     }
@@ -36,8 +35,7 @@ public class SettingsController {
     @GetMapping
     @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getSettings() {
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL)
-                .orElseThrow(() -> new IllegalStateException("Default candidate user not initialized."));
+        UserEntity user = currentUserService.requireCurrentUser();
         CandidateProfileEntity profile = candidateProfileRepository.findByUserId(user.getId()).orElse(null);
         SearchPreferenceEntity preferences = searchPreferenceRepository.findByUserId(user.getId()).orElse(null);
         return ResponseEntity.ok(buildResponse(profile, preferences));
@@ -46,8 +44,7 @@ public class SettingsController {
     @PutMapping
     @Transactional
     public ResponseEntity<?> updateSettings(@RequestBody Map<String, Object> body) {
-        UserEntity user = userRepository.findByEmail(DEFAULT_USER_EMAIL)
-                .orElseThrow(() -> new IllegalStateException("Default candidate user not initialized."));
+        UserEntity user = currentUserService.requireCurrentUser();
 
         CandidateProfileEntity profile = candidateProfileRepository.findByUserId(user.getId())
                 .orElseGet(() -> {
